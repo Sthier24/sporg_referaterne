@@ -7,13 +7,28 @@ MENU = ('<li><a role="menuitem" href="#" data-value="92d0ca37-8277-45e8-9a1e-db2
         '<li><a role="menuitem" href="#" aria-haspopup="menu">Byråd og udvalg (2022-2025)</a></li>')   # group header: no id
 
 
-def test_registry_has_the_known_kilder_and_feeds_collect():
-    urls = s.urls()
-    assert urls["viborg"] == "https://dagsordener.viborg.dk"
-    assert urls["region-midtjylland"] == "https://dagsorden.rm.dk"
-    assert "region-hovedstaden" not in urls          # own system, not FirstAgenda
-    assert "aarhus" not in urls                      # unknown until probed
-    assert collect.KOMMUNER == urls
+SAMPLE = [
+    {"key": "viborg", "system": "FirstAgenda", "url": "https://dagsordener.viborg.dk"},
+    {"key": "region-midtjylland", "system": "FirstAgenda", "url": "https://dagsorden.rm.dk/"},
+    {"key": "region-hovedstaden", "system": "eget system", "url": ""},          # not FirstAgenda
+    {"key": "skive", "system": "ukendt", "url": ""},                            # unknown until probed
+]
+
+
+def test_only_firstagenda_kilder_with_an_address_are_used():
+    assert s.urls(SAMPLE) == {"viborg": "https://dagsordener.viborg.dk",
+                              "region-midtjylland": "https://dagsorden.rm.dk"}   # trailing / removed
+
+
+def test_the_real_kilder_json_is_valid_and_feeds_collect():
+    """kilder.json changes as you add and check kilder (e.g. Aarhus found 2026-12-09),
+    so only its shape is tested here, not which kilder it contains."""
+    sources = s.load_sources()
+    keys = [k["key"] for k in sources]
+    assert len(keys) == len(set(keys)), "every key once"
+    assert all(k == s.slug(k) for k in keys), "keys: lowercase letters, digits and hyphens"
+    assert all(u.startswith("https://") for u in s.urls(sources).values())
+    assert collect.KOMMUNER == s.urls(sources)
 
 
 def test_registry_roundtrip(tmp_path):
