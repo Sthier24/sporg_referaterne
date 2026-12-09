@@ -16,7 +16,7 @@ Stil spørgsmål om beslutninger i byråd, regionsråd og udvalg, fx i **Viborg 
 cd ~/AI-arbejdsrum/spoerg-referaterne
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # skal sige "48 passed"
+python -m pytest            # skal sige "60 passed"
 ```
 
 **Ollama** kører sprogmodellen på din Mac. Hent appen på https://ollama.com, åbn den, og hent modellerne:
@@ -56,10 +56,13 @@ Du kan også tilføje en kilde i hånden. Kilderne gemmes i `kilder.json`. Genst
 1. **Vælg kilde**, og skriv din e-mail. Den sendes med hver forespørgsel, så kommunen kan se, hvem der henter.
 2. **Hent forsiden** én gang. Så kender appen udvalgene og årets nyeste møder.
 3. **Vælg udvalg og hvor mange år tilbage.**
-4. **Gem siderne i browseren efter tjeklisten.** Appen viser præcis, hvilket udvalg og år der skal vælges, og hvilket filnavn siden skal gemmes med (i Chrome: Cmd + S, "Webside, komplet"). Hvorfor i hånden? Listerne bag menuerne kommer fra sidernes `/api`, som programmer ikke må bruge.
-5. Tryk **Find møder i gemte sider** → **Hent referater** → **Opdater søgeindeks**.
-
-Tjeklisten viser ✅, når en side er gemt og indeholder møder fra det rigtige år, og ⚠️, hvis siden ikke indeholdt møder. Så skal den gemmes igen.
+4. **Hent mødelisterne fra browseren**, på den måde du synes er lettest. Listerne bag menuerne kommer fra sidernes `/api`, som programmer ikke må bruge, så du klikker dem frem:
+   - **A. Gem og importér:** vælg udvalg og år på kommunens side, tryk Søg, **Cmd + S**, gem i **Overførsler** med browserens eget navn. Tryk så **Importér fra Overførsler**, eller træk filerne ind i appen. Appen kan selv se, hvilken kommune eller region siden er fra.
+   - **B. Bogmærke (ét klik):** opsæt én gang et bogmærke med teksten fra appen. Klik på det, når mødelisten står på skærmen, og indsæt (Cmd + V) i appen. Det læser kun det, der står på skærmen, og sender intet til kommunen.
+   - **C. Tjekliste:** gem hver side med præcis det filnavn, appen viser, i projektets mappe.
+   Status-tabellen tæller alle tre måder: ✅ når et udvalg og år har møder, ⚠️ hvis siden var tom.
+5. Tryk **Hent referater fra de valgte år** eller **Hent alle manglende** → **Opdater søgeindeks**.
+6. **Automatisk hver dag (valgfrit):** vælg de kilder, der skal hentes automatisk, og tryk **Kør nu (test)**. Vil du have det til at ske hver morgen, viser appen den linje, du skal sætte ind med `crontab -e` i Terminal. Den henter nye møder fra forsiderne, så du aldrig skal gemme sider for nye møder.
 
 ### Spørg
 
@@ -79,11 +82,13 @@ spoerg-referaterne/
   collect.py, read_pdf.py,   programmet
   build_index.py, ask.py,
   sources.py, kilder.json    kilderegisteret
-  tests/                     48 tests
+  daily.py                   automatisk daglig hentning
+  tests/                     60 tests
   gemt/<kilde>/              sider, du har gemt i browseren (<udvalg>-<år>.html)
   data/pdf/<kilde>/          hentede referater
   data/meetings.json         alle kendte møder
   data/index.db              søgeindekset
+  data/daily.log             hvad den daglige hentning har gjort
 ```
 
 `gemt/` og `data/` kommer aldrig på GitHub (`.gitignore`).

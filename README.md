@@ -30,7 +30,7 @@ Ask questions about decisions made by Danish city councils, regional councils an
 pip install -r requirements.txt
 ollama pull gemma3:4b && ollama pull bge-m3     # https://ollama.com
 streamlit run app.py                             # pages: Spørg, Hent referater, Kilder
-python -m pytest                                 # 49 tests
+python -m pytest                                 # 60 tests
 ```
 
 ## Why it asks for your e-mail address
@@ -52,7 +52,9 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 - **SOURCES 1 REGISTRY** (`load_sources`, `save_sources`, `usable`, `urls`, `display_name`): 24 kilder with system, address, status. `collect.KOMMUNER` is `urls()`: every FirstAgenda kilde with an address.
 - **SOURCES 2 PROBE** (`candidate_urls`, `probe`): tries `dagsordener.<domain>`, `dagsorden.<domain>` and `dagsordener-referater.<domain>` through the polite client and looks for FirstAgenda in the page. Reports "found", "robots.txt refuses" or "not found".
 - **SOURCES 3 UDVALG** (`find_udvalg`, `udvalg_from_saved`): committee names from the menu on any FirstAgenda page (menu items carrying a committee id; group headers are skipped).
-- **SOURCES 4 CHECKLIST** (`slug`, `checklist`, `instructions`): one page per committee and year, `gemt/<kilde>/<udvalg>-<year>.html`. Status: not saved / saved but no meetings for that year / saved with N meetings.
+- **SOURCES 4 CHECKLIST** (`slug`, `same_udvalg`, `checklist`, `instructions`): one task per committee and year. A task is done when *any* saved page in `gemt/<kilde>/` holds meetings of that committee in that year, whatever the file is called.
+- **SOURCES 5 IMPORT** (`detect_kilde`, `suggested_name`, `import_page`, `find_saved_pages`): a saved page or pasted list is assigned to its kilde by the host in its meeting links (`dagsorden.rm.dk` → Region Midtjylland) and stored as `gemt/<kilde>/<udvalg>-<years>.html`.
+- **SOURCES 6 BOOKMARK** (`BOOKMARKLET`): a one-line JavaScript bookmark. Clicked on a meeting list, it copies the meeting links already on screen (no extra requests to the site); falls back to a copy dialog if the clipboard is unavailable.
 
 **read_pdf.py**: one referat PDF → meeting, items, sections.
 
@@ -70,6 +72,12 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 - **COLLECT 3 MEETINGS** (`find_meetings`, `merge`): meeting links in HTML; a Dagsorden later published as Referat is upgraded.
 - **COLLECT 4 DOWNLOAD** (`missing_pdfs`, `download_pdfs`): referater only, optionally limited to chosen meetings, with a progress callback (used by the app).
 - **COLLECT 5 IMPORT** (`import_pdf`): a hand-downloaded PDF is matched to its meeting by header.
+
+**daily.py**: new meetings automatically.
+
+- **DAILY 1 WHICH** (`auto_kilder`, `set_auto`): kilder marked `"auto": true` in `kilder.json`.
+- **DAILY 2 RUN** (`run`, `file_logger`): front page → merge meetings → download new referater → index → `data/daily.log`. Front pages only, never `/api`, so running daily catches every new meeting from now on; history still comes from saved pages.
+- **DAILY 3 CRON** (`cron_line`, `last_log`): the exact `crontab` line (project's own Python, contact address), shown in the app.
 
 **build_index.py**: `data/index.db`.
 
@@ -89,12 +97,12 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 **The app** (`app.py` → three pages):
 
 - **ASKPAGE** (`page_ask.py`): question, model picker, kilde and date filters, search-only mode, sources with ✅ and links to the PDF page.
-- **COLLECTPAGE** (`page_collect.py`): choose kilde, committees and years back; read the committee menu from the front page; checklist with file names and status; buttons to find meetings, download and index.
+- **COLLECTPAGE** (`page_collect.py`): choose kilde, committees and years back, then get the meeting lists one of three ways: **A** save pages in the browser under any name and import them from *Downloads* (or drag them in), **B** the bookmarklet + paste, **C** the checklist with exact file names. One status table counts all three. Then download (chosen years or all missing) and index. Section **4** sets which kilder `daily.py` fetches, runs it once as a test, and shows the cron line.
 - **SOURCESPAGE** (`page_sources.py`): all kilder with status and own numbers (known, downloaded, searchable), probe unknown kilder, add a kilde by hand.
 
 ## Tests
 
-`python -m pytest` runs 49 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+`python -m pytest` runs 60 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
 
 ## License
 
