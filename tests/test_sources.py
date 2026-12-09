@@ -90,3 +90,23 @@ def test_probe_reports_robots_refusal_and_not_found():
     refuse_all = {u: False for u in s.candidate_urls(kilde)}
     assert s.probe(FakeClient(refuse_all, {}), kilde)["status"] == "robots.txt tillader ikke programmer"
     assert s.probe(FakeClient({}, {}), kilde)["status"].startswith("ikke fundet")
+
+
+def test_checklist_recognises_pages_by_content_not_file_name(tmp_path, monkeypatch):
+    """Pages saved with the browser's own name ("Forside - dagsordener og referater 2023.html") count too."""
+    monkeypatch.setattr(s, "SAVED_DIR", tmp_path)
+    (tmp_path / "region-midtjylland").mkdir()
+    links = "".join(f'href="vis?Referat-SU-for-fysioterapi-d.{d}-kl.12.00&id=0000000{i}-1111-4222-8333-944455556666"'
+                     for i, d in enumerate(["15-03-2023", "27-06-2023", "13-12-2023"]))
+    (tmp_path / "region-midtjylland" / "Forside - dagsordener og referater 2023.html").write_text(links)
+    tasks = s.checklist("region-midtjylland", ["SU for fysioterapi"], [2023, 2024])
+    assert [(t.year, t.meetings, t.path.name) for t in tasks] == [
+        (2024, -1, "su-for-fysioterapi-2024.html"),                       # not saved: suggested name
+        (2023, 3, "Forside - dagsordener og referater 2023.html")]        # found under the browser's name
+
+
+def test_same_udvalg_ignores_period_and_spelling():
+    assert s.same_udvalg("SU for fysioterapi", "SU-for-fysioterapi")
+    assert s.same_udvalg("Byrådet", "Byraadet-(2026-2029)")
+    assert s.same_udvalg("Byrådet (2022-2025)", "Byraadet-(2022-2025)")
+    assert not s.same_udvalg("Byrådet", "Boerne--og-Ungdomsudvalget-(2026-2029)")
