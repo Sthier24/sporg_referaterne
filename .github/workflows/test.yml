@@ -1,0 +1,19 @@
+# Runs the tests on GitHub every time code is pushed or a pull request is opened.
+# The tests use only synthetic data and never contact any kommune or region.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The tests don't need Streamlit, so only these three are installed (faster).
+      - run: pip install requests pypdf pytest
+      - run: python -m pytest -q
