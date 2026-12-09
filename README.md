@@ -1,2 +1,108 @@
-# sporg_referaterne
-En side til at finde hovede og hale i politiske referater
+# Spørg referaterne (Ask the minutes)
+
+*Dansk: [KOM-I-GANG.md](KOM-I-GANG.md)*
+
+Ask questions about decisions made by Danish city councils, regional councils and their committees, and get answers that cite the exact minutes (referat), meeting and agenda item they come from. It works with any kommune or region publishing on **FirstAgenda**; in use for Viborg Kommune and Region Midtjylland (incl. the regional committee for physiotherapy). Everything runs on your own computer, including the language model.
+
+```
+ kilder.json + sources.py      collect.py           read_pdf.py + build_index.py      ask.py
+ which kommuner/regioner   →   find meetings,   →   PDF → items → sections →      →   hybrid search, final decision,
+ use FirstAgenda               download PDFs        chunks → SQLite FTS5 (+vectors)    local LLM, citation check
+                               (robots.txt-aware)
+                         app.py: pages Spørg · Hent referater · Kilder (Streamlit)
+```
+
+## Why it's built this way
+
+| Decision | Reason |
+|---|---|
+| **Respect robots.txt before every request; never `/api`** | The sites ban AI crawlers entirely and `/api` for everyone. The collector identifies itself honestly with the user's contact address and pauses 3 s between requests. |
+| **Meeting lists saved by the user, guided by the app** | The lists behind the committee menus come from `/api`. The "Hent referater" page tells the user exactly which pages to save (committee, year, file name) and checks them. |
+| **Local model (Ollama), not a cloud AI** | The kommuner clearly don't want AI companies harvesting their pages, and minutes contain names of citizens. |
+| **Final decision always included and marked** | A byråd referat also contains a case's earlier committee steps. A small model mistook a committee's recommendation for the council's decision until this was added. |
+| **Citations checked** | Missing or invented citations give a visible warning. |
+| **Hybrid search** (FTS5 + embeddings, reciprocal rank fusion) | Keywords nail names and case numbers; embeddings catch paraphrases. |
+| **Sources in `kilder.json`** | New kommuner/regioner are added without code changes, also from the app. |
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+ollama pull gemma3:4b && ollama pull bge-m3     # https://ollama.com
+streamlit run app.py                             # pages: Spørg, Hent referater, Kilder
+python -m pytest                                 # 48 tests
+```
+
+## Why it asks for your e-mail address
+
+Every request the tool sends carries a short identification, the *User-Agent*:
+
+`SpoergReferaterne/0.1 (privat laeringsprojekt; kontakt: you@example.com)`
+
+- **Transparency.** The kommuner and regioner block anonymous AI crawlers. A program that says who runs it and why is easy to tell apart in their server logs.
+- **Contact instead of blocking.** If the tool fetches too much, or a kommune doesn't want it, they can write to you instead of blocking your internet address.
+- **Common practice.** Many public data services ask automated clients to include contact details this way; Wikipedia and OpenStreetMap are well-known examples.
+
+What to know: the address ends up in the server logs of the kilder you fetch from, and nowhere else. No law requires it and the code would work without it, but the tool refuses to fetch without one, on purpose. Use an address you are comfortable sharing; your own is fine. Set it in the app, or with `export SPOERG_KONTAKT="you@example.com"` in Terminal.
+
+## The code, section by section
+
+**sources.py + kilder.json**: the registry.
+
+- **SOURCES 1 REGISTRY** (`load_sources`, `save_sources`, `usable`, `urls`, `display_name`): 24 kilder with system, address, status. `collect.KOMMUNER` is `urls()`: every FirstAgenda kilde with an address.
+- **SOURCES 2 PROBE** (`candidate_urls`, `probe`): tries `dagsordener.<domain>`, `dagsorden.<domain>` and `dagsordener-referater.<domain>` through the polite client and looks for FirstAgenda in the page. Reports "found", "robots.txt refuses" or "not found".
+- **SOURCES 3 UDVALG** (`find_udvalg`, `udvalg_from_saved`): committee names from the menu on any FirstAgenda page (menu items carrying a committee id; group headers are skipped).
+- **SOURCES 4 CHECKLIST** (`slug`, `checklist`, `instructions`): one page per committee and year, `gemt/<kilde>/<udvalg>-<year>.html`. Status: not saved / saved but no meetings for that year / saved with N meetings.
+
+**read_pdf.py**: one referat PDF → meeting, items, sections.
+
+- **READ 1 TEXT**: pypdf page by page. Bold text is drawn 4× on top of itself; `FAUX_BOLD` collapses it.
+- **READ 2 HEADER**: "REFERAT <udvalg> d. DD-MM-YYYY", even when the date wraps.
+- **READ 3 CONTENTS**: "Title ...... 12", or a cut-off title without dots.
+- **READ 4 ITEMS**: page ranges from the contents; "Punkt N: title" (joined across line wraps), case number, closed items.
+- **READ 5 SECTIONS**: RESUME, INDSTILLING, "BESLUTNING I <UDVALG> DEN <date>" (kommuner) or bare "BESLUTNING" (Region Midtjylland), Sagsfremstilling …, each with its start page.
+- **READ 6 PRIVACY** (`redact`): CPR numbers, e-mails, phone numbers. The phone rule is strict so year columns ("2026 2027") survive.
+
+**collect.py**: meetings and PDFs.
+
+- **COLLECT 1 SITES**: `KOMMUNER` from `kilder.json`; PDF and meeting URLs.
+- **COLLECT 2 POLITE** (`PoliteClient`, `user_agent`): `urllib.robotparser` before every request, honest user agent with contact address, pause.
+- **COLLECT 3 MEETINGS** (`find_meetings`, `merge`): meeting links in HTML; a Dagsorden later published as Referat is upgraded.
+- **COLLECT 4 DOWNLOAD** (`missing_pdfs`, `download_pdfs`): referater only, optionally limited to chosen meetings, with a progress callback (used by the app).
+- **COLLECT 5 IMPORT** (`import_pdf`): a hand-downloaded PDF is matched to its meeting by header.
+
+**build_index.py**: `data/index.db`.
+
+- **INDEX 1 TABLES**: `chunks` (kommune, udvalg, date, item, section, page, URL, text, vector) + FTS5 (`unicode61 remove_diacritics 0` keeps æøå).
+- **INDEX 2 CHUNKS**: about 1,200 characters, paragraphs kept together.
+- **INDEX 3 ADD** (`add_pdf`, `index_new_pdfs`): idempotent by the PDF's SHA-1; `--rebuild` starts over (needed after parser fixes).
+- **INDEX 4 VECTORS** (`add_vectors`): optional `bge-m3` embeddings via Ollama.
+
+**ask.py**: search and answer.
+
+- **ASK 1 SEARCH**: FTS5 with prefix matching (cheap Danish stemming) + cosine similarity, fused with Σ 1/(60 + rank); decisions get a small boost.
+- **ASK 1b DECISION** (`is_final_decision`, `add_final_decisions`): the decision dated the meeting's own day (or a bare "BESLUTNING") is added for every item found and marked "(ENDELIG BESLUTNING)".
+- **ASK 2 PROMPT**: only the numbered sources; cite them; who decided and when; recommendation vs decision; say so if the answer isn't there.
+- **ASK 3 MODEL** (`ollama_chat`, `context_size`): temperature 0.1; context grows with the prompt, because Ollama's small default silently truncates.
+- **ASK 4 CHECK** (`check_citations`, `tidy_answer`): [1], [1][2], [1, 4], [2-3]; years like [2026] ignored.
+
+**The app** (`app.py` → three pages):
+
+- **ASKPAGE** (`page_ask.py`): question, model picker, kilde and date filters, search-only mode, sources with ✅ and links to the PDF page.
+- **COLLECTPAGE** (`page_collect.py`): choose kilde, committees and years back; read the committee menu from the front page; checklist with file names and status; buttons to find meetings, download and index.
+- **SOURCESPAGE** (`page_sources.py`): all kilder with status and own numbers (known, downloaded, searchable), probe unknown kilder, add a kilde by hand.
+
+## Tests
+
+`python -m pytest` runs 48 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+
+## License
+
+MIT (see `LICENSE`). The code is free to use. The minutes themselves belong to the kommuner and regioner that publish them; this repository contains none of them.
+
+## Known limits and next steps
+
+- **Search precision**: broad questions pull in unrelated items (a common word like "forhold" matches almost everything). Planned: require all key words first, require place names, fewer sources.
+- **History**: older meeting lists must be saved in the browser, because `/api` is off-limits.
+- **Evaluation**: questions with known answers, compared against a strong cloud model given the same PDFs, would show how close the local model gets.
+- **Small local models' Danish** varies: compare `gemma3:4b`, `gemma3:12b` and others.

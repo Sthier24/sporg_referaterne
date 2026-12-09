@@ -1,0 +1,95 @@
+"""
+page_ask.py  =  the "Spørg" page: ask a question, get an answer with sources.
+(Opened from app.py.)
+
+Sections (same names in README.md):
+  ASKPAGE 1  SETUP     open the index, find local models
+  ASKPAGE 2  SIDEBAR   model, kilder, period, number of sources
+  ASKPAGE 3  ASK       question -> answer (or search only) -> sources
+"""
+from datetime import date
+
+import requests
+import streamlit as st
+
+import ask
+from build_index import INDEX_FILE, connect
+from collect import display_name
+
+# ---------------------------------------------------------------------------
+# ASKPAGE 1. SETUP
+# ---------------------------------------------------------------------------
+if not INDEX_FILE.exists():
+    st.title("Spørg referaterne")
+    st.info("Der er ingen referater endnu. Gå til siden **Hent referater**.")
+    st.stop()
+
+con = connect()
+stats = con.execute("SELECT count(DISTINCT meeting_id) AS meetings, count(DISTINCT kommune || item_no || meeting_id) AS items,"
+                    " min(date) AS first, max(date) AS last FROM chunks").fetchone()
+kommuner_in_index = [r[0] for r in con.execute("SELECT DISTINCT kommune FROM chunks ORDER BY kommune")]
+
+try:
+    models = ask.local_models()
+except requests.RequestException:
+    models = []
+
+# ---------------------------------------------------------------------------
+# ASKPAGE 2. SIDEBAR
+# ---------------------------------------------------------------------------
+with st.sidebar:
+    st.header("Indstillinger")
+    if models:
+        model = st.selectbox("Sprogmodel (lokal, Ollama)", models)
+    else:
+        model = None
+        st.warning("Ollama kører ikke, eller der er ingen model. Appen kan kun søge.\n\n"
+                   "Start Ollama og hent en model, fx `ollama pull gemma3:4b`.")
+    kommuner = st.multiselect("Kommuner og regioner", kommuner_in_index, default=kommuner_in_index,
+                              format_func=display_name)
+    since = st.date_input("Fra dato", value=date.fromisoformat(stats["first"]) if stats["first"] else None)
+    k = st.slider("Antal kilder til modellen", 3, 12, 8,
+                  help="Flere kilder giver bredere svar, men et langsommere svar og mere at læse.")
+    st.caption(f"Indekset: {stats['meetings']} møder, {stats['items']} punkter, "
+               f"{stats['first']} – {stats['last']}.")
+
+# ---------------------------------------------------------------------------
+# ASKPAGE 3. ASK
+# ---------------------------------------------------------------------------
+st.title("Spørg referaterne")
+st.caption("Svar fra referater fra byråd, regionsråd og udvalg i " + ", ".join(display_name(k_) for k_ in kommuner_in_index)
+           + ". Hvert svar henviser til det referat og punkt, det bygger på.")
+
+question = st.text_input("Dit spørgsmål", placeholder="Hvad har byrådet besluttet om den østlige omfartsvej?")
+search_only = st.toggle("Kun søgning (uden sprogmodel)", value=model is None, disabled=model is None)
+
+if question:
+    since_iso = since.isoformat() if since else None
+    if search_only or model is None:
+        hits = ask.search(con, question, k, kommuner or None, since_iso)
+        result = ask.Answer("", hits)
+    else:
+        with st.spinner(f"{model} læser {k} kilder og skriver et svar … (det kan tage et minut)"):
+            try:
+                result = ask.answer(con, question, model, k, kommuner or None, since_iso)
+            except requests.RequestException as e:
+                st.error(f"Kunne ikke tale med Ollama: {e}")
+                st.stop()
+        st.subheader("Svar")
+        st.markdown(result.text)
+        if result.warning:
+            st.warning(result.warning)
+
+    st.subheader("Kilder")
+    if not result.sources:
+        st.write("Ingen referater matcher spørgsmålet.")
+    for i, h in enumerate(result.sources, start=1):
+        used = "✅ brugt i svaret · " if i in result.cited else ""
+        with st.expander(f"[{i}] {used}{h.label()}", expanded=(i in result.cited)):
+            if h.url:
+                st.link_button("Åbn referatet på siden", h.url)
+            st.text(h.text)
+
+st.divider()
+st.caption("Kun offentlige referater. Alt kører på din egen computer; intet sendes til et AI-firma. "
+           "Tjek altid svaret i kilden, før du bruger det.")

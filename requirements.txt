@@ -1,0 +1,6 @@
+# Install with:  pip install -r requirements.txt
+requests>=2.31      # collect.py: polite downloads; ask.py: talks to Ollama
+pypdf>=4.0          # read_pdf.py: text from the referat PDFs
+streamlit>=1.40     # app.py + page_*.py: the app (1.40+ for segmented_control)
+pytest>=8           # tests/: python -m pytest
+# Also needed (not a Python package): Ollama, https://ollama.com
