@@ -30,7 +30,7 @@ Ask questions about decisions made by Danish city councils, regional councils an
 pip install -r requirements.txt
 ollama pull gemma3:4b && ollama pull bge-m3     # https://ollama.com
 streamlit run app.py                             # pages: Spørg, Hent referater, Kilder
-python -m pytest                                 # 48 tests
+python -m pytest                                 # 49 tests
 ```
 
 ## Why it asks for your e-mail address
@@ -94,7 +94,7 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 
 ## Tests
 
-`python -m pytest` runs 48 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+`python -m pytest` runs 49 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
 
 ## License
 
