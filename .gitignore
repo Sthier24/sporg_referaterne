@@ -1,0 +1,14 @@
+# Downloaded referater, the index and the pages you saved in the browser stay on your computer
+data/
+gemt/
+*.pdf
+*.html
+*.webarchive
+*_files/
+# Personal working notes (status, plans): kept on this computer only
+STATUS.md
+# Python leftovers
+__pycache__/
+.pytest_cache/
+.venv/
+.DS_Store
