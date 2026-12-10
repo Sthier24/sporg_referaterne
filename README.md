@@ -1,5 +1,7 @@
 # Spørg referaterne (Ask the minutes)
 
+<img width="1419" height="807" alt="Skærmbillede 2026-12-10 kl  12 49 58" src="https://github.com/user-attachments/assets/9f98f9f4-d06d-46b0-b151-08694320e595" />
+
 *Dansk: [KOM-I-GANG.md](KOM-I-GANG.md)*
 
 Ask questions about decisions made by Danish city councils, regional councils and their committees, and get answers that cite the exact minutes (referat), meeting and agenda item they come from. It works with any kommune or region publishing on **FirstAgenda**; in use for Viborg Kommune and Region Midtjylland (incl. the regional committee for physiotherapy). Everything runs on your own computer, including the language model.
