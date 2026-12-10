@@ -15,6 +15,7 @@ Sections (same names in README.md):
   ASK 2  PROMPT    instructions + numbered sources                    (build_prompt)
   ASK 3  MODEL     talk to Ollama                                     (ollama_chat, local_models)
   ASK 4  CHECK     which [n] were cited, and do they exist?           (check_citations)
+  ASK 5  OVERVIEW  what does an udvalg actually deal with?            (udvalg_list, items_overview, recurring_topics)
 """
 from __future__ import annotations
 
@@ -33,7 +34,7 @@ from collect import display_name
 # ---------------------------------------------------------------------------
 STOPWORDS = set("""og i at det en den til er som på de med af for ikke der var har om vi
 hvad hvem hvor hvordan hvornår hvilke hvilken har have blev bliver kan skal vil sig
-noget nogen om fra ved efter over under alle eller men også så sin sine sit deres the""".split())
+noget nogen om fra ved efter over under alle eller men også så sin sine sit deres the står stod""".split())
 DECISION_BOOST = 1.3   # decisions answer "what was decided?" best
 
 
@@ -68,31 +69,36 @@ def fts_query(question: str) -> str:
     return " OR ".join(f'"{w}"*' for w in words)
 
 
-def _filters(kommuner: list[str] | None, since: str | None) -> tuple[str, list]:
+def _filters(kommuner: list[str] | None, since: str | None, udvalg: list[str] | None = None) -> tuple[str, list]:
     sql, args = "", []
     if kommuner:
         sql += f" AND c.kommune IN ({','.join('?' * len(kommuner))})"
         args += kommuner
+    if udvalg:
+        sql += f" AND c.udvalg IN ({','.join('?' * len(udvalg))})"
+        args += udvalg
     if since:
         sql += " AND c.date >= ?"
         args.append(since)
     return sql, args
 
 
-def keyword_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None) -> list[Hit]:
+def keyword_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None,
+                   udvalg=None) -> list[Hit]:
     q = fts_query(question)
     if not q:
         return []
-    where, args = _filters(kommuner, since)
+    where, args = _filters(kommuner, since, udvalg)
     rows = con.execute(
         "SELECT c.*, bm25(chunks_fts, 3.0, 1.0, 1.0) AS rank FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid"
         f" WHERE chunks_fts MATCH ? {where} ORDER BY rank LIMIT ?", [q, *args, limit]).fetchall()
     return [_hit(r, -r["rank"]) for r in rows]   # bm25: lower = better, so flip the sign
 
 
-def vector_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None) -> list[Hit]:
+def vector_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None,
+                  udvalg=None) -> list[Hit]:
     """Cosine similarity against every stored vector (fine for tens of thousands of chunks)."""
-    where, args = _filters(kommuner, since)
+    where, args = _filters(kommuner, since, udvalg)
     rows = con.execute(f"SELECT c.* FROM chunks c WHERE c.vector IS NOT NULL {where}", args).fetchall()
     if not rows:
         return []
@@ -114,13 +120,14 @@ def _hit(r: sqlite3.Row, score: float) -> Hit:
 
 
 def search(con: sqlite3.Connection, question: str, k: int = 8, kommuner=None, since=None,
-           use_vectors: bool = True) -> list[Hit]:
+           use_vectors: bool = True, udvalg=None) -> list[Hit]:
     """Reciprocal rank fusion: a chunk's score = Σ 1/(60 + its rank) over both lists.
-    Simple, robust, and needs no tuning between the two very different scores."""
-    lists = [keyword_search(con, question, 30, kommuner, since)]
+    Simple, robust, and needs no tuning between the two very different scores.
+    udvalg: only search these udvalg (exact names as stored, e.g. 'SU for fysioterapi')."""
+    lists = [keyword_search(con, question, 30, kommuner, since, udvalg)]
     if use_vectors:
         try:
-            lists.append(vector_search(con, question, 30, kommuner, since))
+            lists.append(vector_search(con, question, 30, kommuner, since, udvalg))
         except requests.RequestException:
             pass  # Ollama not running: keyword search alone still works
     hits_by_id: dict[int, Hit] = {}
@@ -271,13 +278,102 @@ def tidy_answer(text: str, has_citations: bool) -> str:
 
 
 def answer(con: sqlite3.Connection, question: str, model: str, k: int = 8, kommuner=None, since=None,
-           use_vectors: bool = True) -> Answer:
-    hits = search(con, question, k, kommuner, since, use_vectors)
+           use_vectors: bool = True, udvalg=None) -> Answer:
+    hits = search(con, question, k, kommuner, since, use_vectors, udvalg)
     if not hits:
         return Answer(NOT_FOUND, [])
     text = ollama_chat(build_prompt(question, hits), model)
     cited, invalid = check_citations(text, len(hits))
     return Answer(tidy_answer(text, bool(cited)), hits, cited, invalid)
+
+
+# ---------------------------------------------------------------------------
+# ASK 5. OVERVIEW: what does an udvalg actually deal with?
+#   You can only ask good questions if you know what is on the agenda. Everything
+#   here is read from the index (item titles), nothing is fetched.
+# ---------------------------------------------------------------------------
+# Items on almost every agenda that say nothing about the subject
+ROUTINE_ITEM = re.compile(
+    r"^(mødedeltagere|deltagere|gensidig orientering|generel orientering|meddelelser|evt\.?|eventuelt"
+    r"|godkendelse af dagsorden(en)?|mødedatoer.*|mødeplan.*|orientering fra formand(en)?|kommende møder)$", re.I)
+# Words that are in many titles but are not a subject
+TOPIC_STOPWORDS = set("""orientering orienterer orienteringer status drøftelse godkendelse godkendt forslag
+vedrørende vedr punkt sager sagen opfølgning behandling beslutning indstilling møde mødet mødedatoer
+mødedeltagere mødeplan gensidig generel eventuelt høring samt mellem inden udvalget udvalg""".split())
+
+
+@dataclass
+class ItemInfo:
+    number: int
+    title: str
+    has_decision: bool   # a BESLUTNING text exists (also "taget til efterretning")
+    closed: bool         # lukket punkt: the text is not public
+    url: str             # the PDF at the item's first page
+
+
+@dataclass
+class MeetingInfo:
+    date: str
+    meeting_id: str
+    items: list[ItemInfo] = field(default_factory=list)
+
+
+def udvalg_list(con: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every (kommune, udvalg) in the index with meetings, items and period."""
+    return con.execute(
+        "SELECT kommune, udvalg, count(DISTINCT meeting_id) AS meetings,"
+        " count(DISTINCT meeting_id || '#' || item_no) AS items, min(date) AS first, max(date) AS last"
+        " FROM chunks GROUP BY kommune, udvalg ORDER BY kommune, udvalg").fetchall()
+
+
+def is_routine(title: str) -> bool:
+    return bool(ROUTINE_ITEM.match(title.strip().rstrip(".")))
+
+
+def items_overview(con: sqlite3.Connection, kommune: str, udvalg: str, contains: str = "",
+                   hide_routine: bool = True) -> list[MeetingInfo]:
+    """Meetings of one udvalg, newest first, each with its items.
+    contains: only items whose title contains this text (case does not matter)."""
+    rows = con.execute(
+        "SELECT date, meeting_id, item_no, item_title, max(is_decision) AS decided, max(closed) AS closed,"
+        " (SELECT url FROM chunks c2 WHERE c2.meeting_id = c.meeting_id AND c2.item_no = c.item_no"
+        "  ORDER BY page LIMIT 1) AS url"
+        " FROM chunks c WHERE kommune = ? AND udvalg = ?"
+        " GROUP BY meeting_id, item_no ORDER BY date DESC, meeting_id, item_no", (kommune, udvalg)).fetchall()
+    needle = contains.strip().lower()
+    meetings: dict[str, MeetingInfo] = {}
+    for r in rows:
+        title = r["item_title"] or ""
+        if hide_routine and is_routine(title):
+            continue
+        if needle and needle not in title.lower():
+            continue
+        m = meetings.setdefault(r["meeting_id"], MeetingInfo(r["date"], r["meeting_id"]))
+        m.items.append(ItemInfo(r["item_no"], title, bool(r["decided"]), bool(r["closed"]), r["url"] or ""))
+    return list(meetings.values())
+
+
+def recurring_topics(titles: list[str], udvalg: str = "", top: int = 15) -> list[tuple[str, int]]:
+    """The words that come back in item titles: [('praksisplan', 5), ...].
+    Each title counts once per word; only words in at least 2 titles. Words from
+    the udvalg's own name ('fysioterapi' in 'SU for fysioterapi') say nothing, so
+    they are skipped (also with another ending: 'fysioterapeuterne')."""
+    own = [w[:7] for w in re.findall(r"[a-zæøå]{4,}", udvalg.lower())]
+    counts: dict[str, int] = {}
+    for t in titles:
+        if is_routine(t):
+            continue
+        for w in set(re.findall(r"[a-zæøå]{4,}", t.lower())):
+            if w in STOPWORDS or w in TOPIC_STOPWORDS or any(w[:7] == o for o in own):
+                continue
+            counts[w] = counts.get(w, 0) + 1
+    ranked = sorted((c for c in counts.items() if c[1] >= 2), key=lambda c: (-c[1], c[0]))
+    return ranked[:top]
+
+
+def question_for(title: str) -> str:
+    """A ready-made question about one item, for the 'Spørg om dette' button."""
+    return f"Hvad står der om „{title}“, og hvad blev besluttet?"
 
 
 if __name__ == "__main__":  # quick test from the terminal: python ask.py "spørgsmål" [model]

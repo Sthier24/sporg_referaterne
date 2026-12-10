@@ -16,7 +16,7 @@ Stil spørgsmål om beslutninger i byråd, regionsråd og udvalg, fx i **Viborg 
 cd ~/AI-arbejdsrum/spoerg-referaterne
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # skal sige "60 passed"
+python -m pytest            # skal sige "73 passed"
 ```
 
 **Ollama** kører sprogmodellen på din Mac. Hent appen på https://ollama.com, åbn den, og hent modellerne:
@@ -36,7 +36,7 @@ source .venv/bin/activate
 streamlit run app.py
 ```
 
-Appen har tre sider i menuen til venstre.
+Appen har fire sider i menuen til venstre.
 
 ### Kilder
 
@@ -72,7 +72,20 @@ Stil et spørgsmål. Vælg i sidebaren, hvilke kommuner og regioner der skal sø
 - "(ENDELIG BESLUTNING)" er det, mødet faktisk besluttede. Et udvalgs tidligere "beslutning" i samme sag er ofte kun en indstilling.
 - "Åbn referatet på siden" åbner PDF'en hos kommunen eller regionen, på den rigtige side.
 
+Du kan også vælge **udvalg** i sidebaren. Tomt felt betyder alle udvalg.
+
 Uden Ollama kan appen stadig søge.
+
+### Overblik
+
+Brug den, når du ikke ved, hvad du skal spørge om. Vælg kommune eller region og udvalg, så viser siden:
+
+- **Emner der går igen**: de ord, der står i flest punkttitler. Klik på et, så ser du kun de punkter.
+- **Møder og punkter**: alle møder, nyeste først, med punkternes titler. ✅ betyder, at punktet har en beslutningstekst, og 🔒 betyder lukket punkt. Faste punkter som mødedeltagere og evt. er skjult, men kan vises.
+- **Åbn** åbner referatet på punktets side.
+- **Spørg** åbner Spørg-siden med et færdigt spørgsmål om punktet, kun i det udvalg. Du kan rette spørgsmålet, før du trykker Enter.
+
+Siden læser kun fra det, du allerede har hentet.
 
 ## Mappen
 
@@ -83,7 +96,7 @@ spoerg-referaterne/
   build_index.py, ask.py,
   sources.py, kilder.json    kilderegisteret
   daily.py                   automatisk daglig hentning
-  tests/                     60 tests
+  tests/                     73 tests
   gemt/<kilde>/              sider, du har gemt i browseren (<udvalg>-<år>.html)
   data/pdf/<kilde>/          hentede referater
   data/meetings.json         alle kendte møder

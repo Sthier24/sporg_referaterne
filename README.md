@@ -9,7 +9,7 @@ Ask questions about decisions made by Danish city councils, regional councils an
  which kommuner/regioner   →   find meetings,   →   PDF → items → sections →      →   hybrid search, final decision,
  use FirstAgenda               download PDFs        chunks → SQLite FTS5 (+vectors)    local LLM, citation check
                                (robots.txt-aware)
-                         app.py: pages Spørg · Hent referater · Kilder (Streamlit)
+                         app.py: pages Spørg · Overblik · Hent referater · Kilder (Streamlit)
 ```
 
 ## Why it's built this way
@@ -29,8 +29,8 @@ Ask questions about decisions made by Danish city councils, regional councils an
 ```bash
 pip install -r requirements.txt
 ollama pull gemma3:4b && ollama pull bge-m3     # https://ollama.com
-streamlit run app.py                             # pages: Spørg, Hent referater, Kilder
-python -m pytest                                 # 60 tests
+streamlit run app.py                             # pages: Spørg, Overblik, Hent referater, Kilder
+python -m pytest                                 # 73 tests
 ```
 
 ## Why it asks for your e-mail address
@@ -93,16 +93,18 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 - **ASK 2 PROMPT**: only the numbered sources; cite them; who decided and when; recommendation vs decision; say so if the answer isn't there.
 - **ASK 3 MODEL** (`ollama_chat`, `context_size`): temperature 0.1; context grows with the prompt, because Ollama's small default silently truncates.
 - **ASK 4 CHECK** (`check_citations`, `tidy_answer`): [1], [1][2], [1, 4], [2-3]; years like [2026] ignored.
+- **ASK 5 OVERVIEW** (`udvalg_list`, `items_overview`, `recurring_topics`, `question_for`): what an udvalg actually deals with, read from the item titles in the index. Routine items (Mødedeltagere, Gensidig orientering, Evt. …) can be hidden; recurring topics skip stopwords and the udvalg's own name. Search (ASK 1) can also be limited to chosen udvalg.
 
-**The app** (`app.py` → three pages):
+**The app** (`app.py` → four pages):
 
-- **ASKPAGE** (`page_ask.py`): question, model picker, kilde and date filters, search-only mode, sources with ✅ and links to the PDF page.
+- **ASKPAGE** (`page_ask.py`): question, model picker, kilde, udvalg and date filters (can be filled in from Overblik), search-only mode, sources with ✅ and links to the PDF page.
+- **OVERVIEWPAGE** (`page_overview.py`): pick kilde and udvalg → counts, recurring topics (click to filter), every meeting with its items (✅ decision, 🔒 closed), a link to the item's page, and "Spørg", which opens the Spørg page with a ready question limited to that udvalg. Why: you can only ask good questions if you know what is on the agenda.
 - **COLLECTPAGE** (`page_collect.py`): choose kilde, committees and years back, then get the meeting lists one of three ways: **A** save pages in the browser under any name and import them from *Downloads* (or drag them in), **B** the bookmarklet + paste, **C** the checklist with exact file names. One status table counts all three. Then download (chosen years or all missing) and index. Section **4** sets which kilder `daily.py` fetches, runs it once as a test, and shows the cron line.
 - **SOURCESPAGE** (`page_sources.py`): all kilder with status and own numbers (known, downloaded, searchable), probe unknown kilder, add a kilde by hand.
 
 ## Tests
 
-`python -m pytest` runs 60 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+`python -m pytest` runs 73 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
 
 ## License
 
