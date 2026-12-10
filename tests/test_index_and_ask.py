@@ -32,7 +32,25 @@ def test_chunks_keep_paragraphs_and_size():
 
 
 def test_fts_query_drops_stopwords_and_prefix_matches():
-    assert ask.fts_query("Hvad er besluttet om skolelukninger?") == '"besluttet"* OR "skolelukninger"*'
+    assert ask.fts_query("Hvad er besluttet om skolelukninger i økonomien?") == '"skolelukning"* OR "økonomi"*'
+    assert ask.fts_query("skolelukninger økonomien", all_words=True) == '"skolelukning"* AND "økonomi"*'
+
+
+@pytest.mark.parametrize("word, stem", [
+    ("økonomien", "økonomi"), ("skolelukninger", "skolelukning"), ("kontrolstatistikken", "kontrolstatistik"),
+    ("aktiviteter", "aktivitet"), ("aktivitet", "aktivitet"), ("budget", "budget"), ("regionens", "region"),
+    ("praksisplan", "praksisplan"),
+    ("skoler", "skol"), ("vej", "vej"), ("fysioterapi", "fysioterapi"),
+])
+def test_stem_cuts_common_endings(word, stem):
+    assert ask.stem(word) == stem
+
+
+def test_all_words_first_then_any(con):
+    hits = ask.search(con, "omfartsvej udeservering", k=10, use_vectors=False)
+    assert {h.item_title for h in hits} == {"Østlig omfartsvej ved Viborg", "Forlænget udeservering"}   # OR fallback
+    hits = ask.search(con, "bevilling til omfartsvejen", k=10, use_vectors=False)
+    assert hits[0].item_title == "Østlig omfartsvej ved Viborg" and hits[0].is_decision
 
 
 def test_search_finds_the_decision_first_with_a_page_link(con):
