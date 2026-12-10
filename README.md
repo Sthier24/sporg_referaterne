@@ -17,7 +17,7 @@ Ask questions about decisions made by Danish city councils, regional councils an
 | Decision | Reason |
 |---|---|
 | **Respect robots.txt before every request; never `/api`** | The sites ban AI crawlers entirely and `/api` for everyone. The collector identifies itself honestly with the user's contact address and pauses 3 s between requests. |
-| **Meeting lists saved by the user, guided by the app** | The lists behind the committee menus come from `/api`. The "Hent referater" page tells the user exactly which pages to save (committee, year, file name) and checks them. |
+| **Meeting lists saved by the user, guided by the app** | The lists behind the committee menus come from `/api`. So the user brings them from the browser, one of three ways the "Hent referater" page supports: save the page and import it (the kilde is detected from the links), a bookmarklet that copies the links on screen, or a checklist with exact file names. After that, new meetings come from the front page automatically. |
 | **Local model (Ollama), not a cloud AI** | The kommuner clearly don't want AI companies harvesting their pages, and minutes contain names of citizens. |
 | **Final decision always included and marked** | A byråd referat also contains a case's earlier committee steps. A small model mistook a committee's recommendation for the council's decision until this was added. |
 | **Citations checked** | Missing or invented citations give a visible warning. |
@@ -92,7 +92,7 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 
 **ask.py**: search and answer.
 
-- **ASK 1 SEARCH** (`query_words`, `stem`, `keyword_search`, `search`): FTS5 with prefix matching + cosine similarity, fused with Σ 1/(60 + rank); decisions get a small boost. Keyword search first takes chunks with **all** the question's words, then fills up with chunks with **any** of them, so one common word no longer pulls in unrelated items. Question words a referat rarely uses ("besluttet", "udvalget", "forhold") are skipped, and common Danish endings are cut (`økonomien` → `økonomi*`, `kontrolstatistikken` → `kontrolstatistik*`).
+- **ASK 1 SEARCH** (`query_words`, `stem`, `keyword_search`, `search`): FTS5 with prefix matching + cosine similarity, fused with Σ 1/(60 + rank); decisions get a small boost. Keyword search runs twice, for chunks with **all** the question's words and for chunks with **any** of them, and combines the two rankings the same way. Chunks with all the words rise to the top, so one common word no longer pulls in unrelated items, while a strong match on one rare word still gets a place. Question words a referat rarely uses ("besluttet", "udvalget", "forhold") are skipped, and common Danish endings are cut (`økonomien` → `økonomi*`, `kontrolstatistikken` → `kontrolstatistik*`).
 - **ASK 1b DECISION** (`is_final_decision`, `add_final_decisions`): the decision dated the meeting's own day (or a bare "BESLUTNING") is added for every item found and marked "(ENDELIG BESLUTNING)".
 - **ASK 2 PROMPT**: only the numbered sources; cite them; who decided and when; recommendation vs decision; say so if the answer isn't there.
 - **ASK 3 MODEL** (`ollama_chat`, `context_size`): temperature 0.1; context grows with the prompt, because Ollama's small default silently truncates.
@@ -115,7 +115,7 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 
 ## Tests
 
-`python -m pytest` runs 92 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+`python -m pytest` runs 92 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/test.yml`).
 
 ## License
 
