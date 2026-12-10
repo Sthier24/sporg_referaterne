@@ -10,7 +10,7 @@ sent to an AI company (the kommuner's robots.txt makes clear they don't want
 AI crawlers; this respects the spirit of that).
 
 Sections (same names in README.md):
-  ASK 1  SEARCH    keyword (FTS5) + meaning (vectors) + rank fusion   (search)
+  ASK 1  SEARCH    keyword (FTS5, all words first) + meaning (vectors) + rank fusion   (search)
   ASK 1b DECISION  always add each item's FINAL decision              (add_final_decisions)
   ASK 2  PROMPT    instructions + numbered sources                    (build_prompt)
   ASK 3  MODEL     talk to Ollama                                     (ollama_chat, local_models)
@@ -34,7 +34,15 @@ from collect import display_name
 # ---------------------------------------------------------------------------
 STOPWORDS = set("""og i at det en den til er som på de med af for ikke der var har om vi
 hvad hvem hvor hvordan hvornår hvilke hvilken har have blev bliver kan skal vil sig
-noget nogen om fra ved efter over under alle eller men også så sin sine sit deres the står stod""".split())
+noget nogen om fra ved efter over under alle eller men også så sin sine sit deres the står stod
+dem denne dette disse jeg du man mig ind ud op ned nu når mere mest meget været være blevet hvorfor hvis
+nogle nye nyt ny seneste sidste""".split())
+# Words people use in a QUESTION that a referat rarely uses the same way: requiring
+# them ("besluttet") would miss "Indstillingen godkendes". The filters (kilde,
+# udvalg) already cover "udvalget" and "byrådet".
+QUESTION_WORDS = set("""besluttet beslutning beslutninger beslutte besluttede vedtaget vedtog vedtage sagt sagde
+forhold sag sagen sager emne emnet vedrørende angående udvalg udvalget udvalgets byrådet byråd
+regionsrådet kommunen regionen punkt punktet møde mødet""".split())
 DECISION_BOOST = 1.3   # decisions answer "what was decided?" best
 
 
@@ -62,11 +70,39 @@ class Hit:
         return f"{display_name(self.kommune)} · {self.udvalg} · {d} · punkt {self.item_no}: {self.item_title} · {self.section}{mark}"
 
 
-def fts_query(question: str) -> str:
-    """'Hvad er besluttet om skolelukninger?' -> 'besluttet* OR skolelukninger*'.
-    Prefix match (*) catches Danish endings and compounds."""
-    words = [w for w in re.findall(r"[a-zæøå0-9]{3,}", question.lower()) if w not in STOPWORDS]
-    return " OR ".join(f'"{w}"*' for w in words)
+ENDINGS = ("erne", "ernes", "enes", "ene", "ens", "ers", "er", "en", "es", "e", "s")   # not "et": aktivitet, budget
+
+
+def stem(word: str) -> str:
+    """Cut a common Danish ending, so the prefix search (*) finds the other forms:
+    'økonomien' -> 'økonomi', 'skolelukninger' -> 'skolelukning',
+    'kontrolstatistikken' -> 'kontrolstatistik'. Short words are left alone."""
+    for e in ENDINGS:
+        if word.endswith(e) and len(word) - len(e) >= 4:
+            word = word[: -len(e)]
+            break
+    if len(word) >= 5 and word[-1] == word[-2] and word[-1] not in "aeiouyæøå":
+        word = word[:-1]   # 'statistikk' (from 'statistikken') -> 'statistik'
+    return word
+
+
+def query_words(question: str) -> list[str]:
+    """The words worth searching for, stemmed, in order, no duplicates."""
+    words = []
+    for w in re.findall(r"[a-zæøå0-9]{3,}", question.lower()):
+        if w in STOPWORDS or w in QUESTION_WORDS:
+            continue
+        w = stem(w)
+        if w not in words:
+            words.append(w)
+    return words
+
+
+def fts_query(question: str, all_words: bool = False) -> str:
+    """'Hvad er besluttet om skolelukninger i økonomien?' ->
+    '"skolelukning"* OR "økonomi"*'  (or with AND when all_words=True).
+    Prefix match (*) catches endings and compounds."""
+    return (" AND " if all_words else " OR ").join(f'"{w}"*' for w in query_words(question))
 
 
 def _filters(kommuner: list[str] | None, since: str | None, udvalg: list[str] | None = None) -> tuple[str, list]:
@@ -85,14 +121,30 @@ def _filters(kommuner: list[str] | None, since: str | None, udvalg: list[str] | 
 
 def keyword_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None,
                    udvalg=None) -> list[Hit]:
-    q = fts_query(question)
-    if not q:
-        return []
+    """Two keyword searches, combined: chunks with ALL the words (precise) and chunks
+    with ANY of them (nothing lost). A chunk's score = Σ 1/(60 + rank) over both
+    lists, so chunks with all the words rise to the top, but a strong match on one
+    rare word still gets a place. Short words (under 4 letters) are left out of the
+    ALL search: 'ske' would require 'sker', 'skete', 'skema' …"""
     where, args = _filters(kommuner, since, udvalg)
-    rows = con.execute(
-        "SELECT c.*, bm25(chunks_fts, 3.0, 1.0, 1.0) AS rank FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid"
-        f" WHERE chunks_fts MATCH ? {where} ORDER BY rank LIMIT ?", [q, *args, limit]).fetchall()
-    return [_hit(r, -r["rank"]) for r in rows]   # bm25: lower = better, so flip the sign
+    words = query_words(question)
+    strict = [w for w in words if len(w) >= 4 or w.isdigit()]
+    queries = [" OR ".join(f'"{w}"*' for w in words)]
+    if len(strict) >= 2:
+        queries.append(" AND ".join(f'"{w}"*' for w in strict))
+    rows_by_id: dict[int, sqlite3.Row] = {}
+    scores: dict[int, float] = {}
+    for q in queries:
+        if not q:
+            continue
+        rows = con.execute(
+            "SELECT c.*, bm25(chunks_fts, 3.0, 1.0, 1.0) AS rank FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid"
+            f" WHERE chunks_fts MATCH ? {where} ORDER BY rank LIMIT ?", [q, *args, limit]).fetchall()
+        for rank, r in enumerate(rows):
+            rows_by_id.setdefault(r["id"], r)
+            scores[r["id"]] = scores.get(r["id"], 0.0) + 1 / (60 + rank)
+    best = sorted(scores, key=scores.get, reverse=True)[:limit]
+    return [_hit(rows_by_id[i], scores[i]) for i in best]
 
 
 def vector_search(con: sqlite3.Connection, question: str, limit: int, kommuner=None, since=None,

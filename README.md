@@ -30,8 +30,12 @@ Ask questions about decisions made by Danish city councils, regional councils an
 pip install -r requirements.txt
 ollama pull gemma3:4b && ollama pull bge-m3     # https://ollama.com
 streamlit run app.py                             # pages: Spørg, Overblik, Hent referater, Kilder
-python -m pytest                                 # 73 tests
+python -m pytest                                 # 92 tests
+python eval.py --skabelon region-midtjylland     # then write questions in data/eval.json
+python eval.py --uden-vektorer                   # how often does search find the right item?
 ```
+
+On a Mac you can also double-click **`Start Spørg referaterne.command`** (first time: right-click → Open; after a download from GitHub run `chmod +x "Start Spørg referaterne.command"` once). It starts Ollama if needed and then the app.
 
 ## Why it asks for your e-mail address
 
@@ -88,12 +92,19 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 
 **ask.py**: search and answer.
 
-- **ASK 1 SEARCH**: FTS5 with prefix matching (cheap Danish stemming) + cosine similarity, fused with Σ 1/(60 + rank); decisions get a small boost.
+- **ASK 1 SEARCH** (`query_words`, `stem`, `keyword_search`, `search`): FTS5 with prefix matching + cosine similarity, fused with Σ 1/(60 + rank); decisions get a small boost. Keyword search first takes chunks with **all** the question's words, then fills up with chunks with **any** of them, so one common word no longer pulls in unrelated items. Question words a referat rarely uses ("besluttet", "udvalget", "forhold") are skipped, and common Danish endings are cut (`økonomien` → `økonomi*`, `kontrolstatistikken` → `kontrolstatistik*`).
 - **ASK 1b DECISION** (`is_final_decision`, `add_final_decisions`): the decision dated the meeting's own day (or a bare "BESLUTNING") is added for every item found and marked "(ENDELIG BESLUTNING)".
 - **ASK 2 PROMPT**: only the numbered sources; cite them; who decided and when; recommendation vs decision; say so if the answer isn't there.
 - **ASK 3 MODEL** (`ollama_chat`, `context_size`): temperature 0.1; context grows with the prompt, because Ollama's small default silently truncates.
 - **ASK 4 CHECK** (`check_citations`, `tidy_answer`): [1], [1][2], [1, 4], [2-3]; years like [2026] ignored.
 - **ASK 5 OVERVIEW** (`udvalg_list`, `items_overview`, `recurring_topics`, `question_for`): what an udvalg actually deals with, read from the item titles in the index. Routine items (Mødedeltagere, Gensidig orientering, Evt. …) can be hidden; recurring topics skip stopwords and the udvalg's own name. Search (ASK 1) can also be limited to chosen udvalg.
+
+**eval.py**: how good is the search? (optional)
+
+- **EVAL 1 CASES** (`load_cases`): `data/eval.json`, one entry per question: the question, the kilde, optionally the udvalg and date, and (part of) the title of the item that holds the answer.
+- **EVAL 2 TEMPLATE** (`make_template`): `--skabelon <kilde>` picks 15 real items spread over the meetings; you write the questions in your own words (copying the title makes the test too easy).
+- **EVAL 3 SCORE** (`score_case`, `item_order`): runs the same search as the app and finds the rank of the right item, counting each item once.
+- **EVAL 4 REPORT** (`summarize`): right item first / in the top 3 / among the 8 sources, each line marked ✅ 🟡 ❌, and one line added to `data/eval-log.txt` so runs before and after a change can be compared. `--model gemma3:4b` also checks that the answer cites the right item.
 
 **The app** (`app.py` → four pages):
 
@@ -104,7 +115,7 @@ What to know: the address ends up in the server logs of the kilder you fetch fro
 
 ## Tests
 
-`python -m pytest` runs 73 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
+`python -m pytest` runs 92 tests in under a second. They use only synthetic data and never contact a kommune or region. GitHub runs them automatically on every push (`.github/workflows/tests.yml`).
 
 ## License
 
@@ -112,7 +123,7 @@ MIT (see `LICENSE`). The code is free to use. The minutes themselves belong to t
 
 ## Known limits and next steps
 
-- **Search precision**: broad questions pull in unrelated items (a common word like "forhold" matches almost everything). Planned: require all key words first, require place names, fewer sources.
+- **Search precision**: improved (all words first, endings cut, question words skipped), but keyword search still can't connect different words for the same thing ("ydernummer" vs "nynedsættelse"). Embeddings (`bge-m3`) help there. Measured with `eval.py` on 26 questions about real items (keyword search only): right item first 19 → 21, in the top 3 24 → 24. The two still missed use other words than the minutes ("høj aktivitet" for "højtydere", "oliefyrene" for "Olie- og gasfyr").
 - **History**: older meeting lists must be saved in the browser, because `/api` is off-limits.
-- **Evaluation**: questions with known answers, compared against a strong cloud model given the same PDFs, would show how close the local model gets.
+- **Evaluation**: `eval.py` measures the search. Comparing the answers against a strong cloud model given the same PDFs would show how close the local model gets.
 - **Small local models' Danish** varies: compare `gemma3:4b`, `gemma3:12b` and others.

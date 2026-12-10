@@ -16,7 +16,7 @@ Stil spørgsmål om beslutninger i byråd, regionsråd og udvalg, fx i **Viborg 
 cd ~/AI-arbejdsrum/spoerg-referaterne
 python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest            # skal sige "73 passed"
+python -m pytest            # skal sige "92 passed"
 ```
 
 **Ollama** kører sprogmodellen på din Mac. Hent appen på https://ollama.com, åbn den, og hent modellerne:
@@ -29,6 +29,10 @@ ollama pull bge-m3          # søgning efter betydning (omkring 1 GB), valgfri
 Har din Mac 16 GB RAM eller mere, giver `gemma3:12b` bedre dansk.
 
 ## 2. Start appen
+
+**Nemmest:** dobbeltklik på **`Start Spørg referaterne.command`** i projektmappen. Den starter Ollama, hvis den ikke kører, og derefter appen. Første gang siger macOS måske, at filen ikke kan åbnes: højreklik på den, vælg **Åbn**, og så **Åbn** igen. Har du hentet projektet fra GitHub, skal du først én gang skrive `chmod +x "Start Spørg referaterne.command"` i Terminal i mappen.
+
+Eller i Terminal:
 
 ```bash
 cd ~/AI-arbejdsrum/spoerg-referaterne
@@ -87,6 +91,22 @@ Brug den, når du ikke ved, hvad du skal spørge om. Vælg kommune eller region 
 
 Siden læser kun fra det, du allerede har hentet.
 
+## 3. Afprøv søgningen (valgfrit)
+
+Vil du vide, hvor godt søgningen virker, så lav et lille sæt spørgsmål, du kender svaret på:
+
+```bash
+python eval.py --skabelon region-midtjylland
+```
+
+Det skriver 15 rigtige punkter fra regionens referater i `data/eval.json`. Åbn filen, og skriv ved hvert `"spørgsmål"` et spørgsmål med dine egne ord, som punktet svarer på. Kopiér ikke titlen, for så bliver testen for let. Kør så:
+
+```bash
+python eval.py --uden-vektorer
+```
+
+Hvert spørgsmål får ✅ (det rigtige punkt kom først), 🟡 (det var blandt kilderne) eller ❌ (ikke fundet), og til sidst fx *"Rigtigt punkt først: 11/15 · i top 3: 13/15"*. Resultatet gemmes i `data/eval-log.txt`, så du kan sammenligne før og efter en ændring. Med `--model gemma3:4b` tjekker den også, om modellens svar henviser til det rigtige punkt (langsomt).
+
 ## Mappen
 
 ```
@@ -96,12 +116,16 @@ spoerg-referaterne/
   build_index.py, ask.py,
   sources.py, kilder.json    kilderegisteret
   daily.py                   automatisk daglig hentning
-  tests/                     73 tests
+  eval.py                    afprøvning af søgningen
+  Start Spørg referaterne.command   start appen med dobbeltklik
+  tests/                     92 tests
   gemt/<kilde>/              sider, du har gemt i browseren (<udvalg>-<år>.html)
   data/pdf/<kilde>/          hentede referater
   data/meetings.json         alle kendte møder
   data/index.db              søgeindekset
   data/daily.log             hvad den daglige hentning har gjort
+  data/eval.json             dine afprøvningsspørgsmål
+  data/eval-log.txt          resultaterne af afprøvningerne
 ```
 
 `gemt/` og `data/` kommer aldrig på GitHub (`.gitignore`).
